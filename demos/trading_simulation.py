@@ -25,11 +25,10 @@ class TradingSimulator:
         if self.session:
             await self.session.close()
 
-    async def get_symbols(self) -> Dict[str, Any]:
+    async def get_symbols(self):
         """Get available trading symbols"""
         async with self.session.get(f"{self.base_url}/symbols") as response:
-            data: Dict[str, Any] = await response.json()
-            return data
+            return await response.json()
 
     async def get_price(self, symbol):
         """Get current price for symbol"""
