@@ -1,0 +1,124 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: trading_system
+      POSTGRES_USER: trader
+      POSTGRES_PASSWORD: trader123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U trader -d trading_system" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  exchange-simulator:
+    build:
+      context: .
+      dockerfile: services/exchange/Dockerfile
+    ports:
+      - "8001:8001"
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - ./services/exchange:/app
+      - ./shared:/app/shared
+    command: [ "python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001", "--reload" ]
+
+  symbol-service:
+    build:
+      context: .
+      dockerfile: services/symbol/Dockerfile
+    ports:
+      - "8002:8002"
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - ./services/symbol:/app
+      - ./shared:/app/shared
+    command: [ "python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8002", "--reload" ]
+
+  order-service:
+    build:
+      context: .
+      dockerfile: services/order/Dockerfile
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://trader:trader123@postgres:5432/trading_system
+      - REDIS_URL=redis://redis:6379
+      - EXCHANGE_URL=http://exchange-simulator:8001
+    volumes:
+      - ./services/order:/app
+      - ./shared:/app/shared
+    command: [ "python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8003", "--reload" ]
+
+  trade-processor:
+    build:
+      context: .
+      dockerfile: services/trade-processor/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://trader:trader123@postgres:5432/trading_system
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - ./services/trade-processor:/app
+      - ./shared:/app/shared
+    command: [ "python", "main.py" ]
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    ports:
+      - "8000:8000"
+    depends_on:
+      - symbol-service
+      - order-service
+    environment:
+      - SYMBOL_SERVICE_URL=http://symbol-service:8002
+      - ORDER_SERVICE_URL=http://order-service:8003
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - ./services/gateway:/app
+      - ./shared:/app/shared
+    command: [ "python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload" ]
+
+volumes:
+  postgres_data:
+  redis_data:

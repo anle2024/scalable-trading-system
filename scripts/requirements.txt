@@ -1,0 +1,4 @@
+# Additional requirements for load generator scripts
+httpx==0.25.2
+aiohttp==3.9.1
+aiohttp-sse-client==0.2.1
